@@ -1,0 +1,100 @@
+{
+  "scopeName": "source.dad",
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#builtins"
+    },
+    {
+      "include": "#operators"
+    },
+    {
+      "include": "#identifiers"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.dad",
+          "match": "//.*$"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.dad",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.dad",
+              "match": "\\\\."
+            },
+            {
+              "name": "variable.other.interpolated.dad",
+              "match": "\\$\\{[\\p{L}_][\\p{L}\\p{N}_]*\\}"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.dad",
+          "begin": "'",
+          "end": "'"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.dad",
+          "match": "(?<![\\p{L}_])[0-9٠-٩۰-۹]+(\\.[0-9٠-٩۰-۹]+)?"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.dad",
+          "match": "\\b(متغير|ثابت|دالة|ارجع|اذا|والا|طالما|لكل|في|توقف|استمر|استورد|حاول|امسك|ارم|صح|غلط|لاشئ|و|أو|ليس)\\b"
+        }
+      ]
+    },
+    "builtins": {
+      "patterns": [
+        {
+          "name": "support.function.dad",
+          "match": "\\b(اطبع|ادخل|نص|رقم|طول|نوع|ادمج|اقرأ_ملف|اكتب_ملف|ألحق_ملف|يوجد_ملف|أنشئ_مجلد|اقسم|استبدل|يحتوي|قص|يبدأ_ب|ينتهي_ب|اضف|احذف|صنف|اعكس|مفاتيح|قيم|احذف_مفتاح|جذر|مطلق|قرب|أرضية|سقف|أصغر|أكبر|عشوائي)\\b(?=\\s*\\()"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.dad",
+          "match": "(==|!=|<=|>=|&&|\\|\\||[+*/%<>=!-])"
+        }
+      ]
+    },
+    "identifiers": {
+      "patterns": [
+        {
+          "name": "variable.other.dad",
+          "match": "[\\p{L}_][\\p{L}\\p{N}_]*"
+        }
+      ]
+    }
+  }
+}
