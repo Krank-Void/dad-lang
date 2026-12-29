@@ -1,0 +1,15 @@
+[package]
+name = "dad-lang"
+version = "0.6.1"
+edition = "2021"
+rust-version = "1.70"
+description = "الضاد: لغة برمجة عربية مبنية بـ Rust"
+license = "MIT"
+
+[lib]
+name = "dad_lang"
+path = "src/lib.rs"
+
+[[bin]]
+name = "dad"
+path = "src/main.rs"

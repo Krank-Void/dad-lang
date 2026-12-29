@@ -1,0 +1,11 @@
+/target/
+/.dad/
+/dist/
+*.swp
+dad-demo-output.txt
+
+# مخرجات الأمثلة والتشغيل المحلي
+dad-demo-output.txt
+player.json
+مصروفاتي.json
+dist/
