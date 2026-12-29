@@ -1,8 +1,8 @@
 {
   "name": "dad-lang",
   "displayName": "الضاد — Dad Language",
-  "description": "Arabic programming language support for Dad 0.6.1: syntax, snippets, vivid theme, and Arabic-friendly editor defaults.",
-  "version": "0.6.1",
+  "description": "Arabic programming language support for Dad 0.8.0: syntax, snippets, vivid theme, and Arabic-friendly editor defaults.",
+  "version": "0.8.0",
   "publisher": "dad-lang-community",
   "engines": {
     "vscode": "^1.75.0"
@@ -67,5 +67,6 @@
         "path": "./snippets/dad.json"
       }
     ]
-  }
+  },
+  "license": "MIT"
 }
