@@ -1,0 +1,5 @@
+// بعد تثبيت examples/packages/sample_math من مجلد مشروعك:
+// dad pkg install path/to/examples/packages/sample_math
+// ثم يمكنك استيراد الحزمة باسمها:
+استورد "sample_math"
+اطبع(مربع(9))
