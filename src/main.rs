@@ -13,8 +13,9 @@ const APP_MAGIC: &[u8; 8] = b"DADAPP01";
 const APP_MAGIC_V2: &[u8; 8] = b"DADAPP02";
 const APP_TRAILER_LEN: u64 = 16;
 
-fn compile_source(source:&str)->DadResult<crate::compiler::Chunk>{let tokens=Lexer::new(source).scan()?;let mut parser=Parser::new(tokens);let ast=parser.parse()?;Compiler::new().compile(&ast)}
-fn run_source(source:&str,vm:&mut Vm,check:bool)->DadResult<()> {let chunk=compile_source(source)?;if !check{vm.execute(&chunk)?;}Ok(())}
+fn compile_source(source:&str)->DadResult<crate::compiler::Chunk>{let tokens=Lexer::new(source).scan()?;let mut parser=Parser::new(tokens);let ast=parser.parse()?;Compiler::with_source(std::rc::Rc::new(crate::compiler::Source{file:String::new(),text:source.to_string()})).compile(&ast)}
+fn with_line(source:&str,e:crate::error::DadError)->crate::error::DadError{let(l,c)=(e.line,e.column);e.attach(source,"",l,c)}
+fn run_source(source:&str,vm:&mut Vm,check:bool)->DadResult<()> {let chunk=compile_source(source).map_err(|e|with_line(source,e))?;if !check{vm.execute(&chunk)?;}Ok(())}
 fn set_arguments(vm:&mut Vm,args:impl IntoIterator<Item=String>){
     let values=args.into_iter().map(Value::String).collect();
     vm.globals.borrow_mut().values.insert("وسائط".into(),Binding{value:Value::Array(std::rc::Rc::new(std::cell::RefCell::new(values))),constant:true});
@@ -91,19 +92,20 @@ fn read_embedded_app() -> io::Result<Option<std::collections::HashMap<String, (S
     }
     Ok(Some(decode_archive(&bytes)?))
 }
-fn collect_modules(source: &str, base_dir: &Path, out: &mut Vec<(String, String, String)>, seen: &mut std::collections::HashSet<std::path::PathBuf>) {
+fn collect_modules(source: &str, parent_id: &str, base_dir: &Path, out: &mut Vec<(String, String, String)>, seen: &mut std::collections::HashSet<std::path::PathBuf>) {
     let tokens = match Lexer::new(source).scan() { Ok(tokens) => tokens, Err(_) => return };
     for (index, token) in tokens.iter().enumerate() {
         if !matches!(token.kind, crate::token::TokenKind::Import) { continue; }
         let path = match tokens.get(index + 1).map(|t| &t.kind) { Some(crate::token::TokenKind::String(text)) => text.clone(), _ => continue };
-        if out.iter().any(|(name, _, _)| name == &path) { continue; }
+        let key = crate::vm::embedded_key(parent_id, &path);
+        if out.iter().any(|(name, _, _)| name == &key) { continue; }
         let resolved = match crate::vm::resolve_module(Some(base_dir), &path) { Some(path) => path, None => continue };
         let module_id = resolved.canonicalize().unwrap_or_else(|_| resolved.clone()).display().to_string();
         if let Ok(module_source) = fs::read_to_string(&resolved) {
-            out.push((path.clone(), module_id, module_source.clone()));
+            out.push((key, module_id.clone(), module_source.clone()));
             if seen.insert(resolved.clone()) {
                 let child_base = resolved.parent().unwrap_or(base_dir).to_path_buf();
-                collect_modules(&module_source, &child_base, out, seen);
+                collect_modules(&module_source, &module_id, &child_base, out, seen);
             }
         }
     }
@@ -120,7 +122,7 @@ fn build_app(source_path:&Path,output_path:&Path)->Result<(),String>{
     let mut modules=Vec::new();
     let mut seen=std::collections::HashSet::new();
     if let Ok(canonical)=fs::canonicalize(source_path){seen.insert(canonical);}
-    collect_modules(&source,&base_dir,&mut modules,&mut seen);
+    collect_modules(&source,"<entry>",&base_dir,&mut modules,&mut seen);
     let payload=encode_archive(&source,&modules);
     let append_result=(||->io::Result<()>{let mut out=OpenOptions::new().append(true).open(&output_abs)?;out.write_all(&payload)?;out.write_all(APP_MAGIC_V2)?;out.write_all(&(payload.len() as u64).to_le_bytes())?;out.flush()?;Ok(())})();
     if let Err(e)=append_result{let _=fs::remove_file(&output_abs);return Err(format!("تعذر إلحاق البرنامج بالملف التنفيذي: {e}"));}
@@ -129,6 +131,11 @@ fn build_app(source_path:&Path,output_path:&Path)->Result<(),String>{
 }
 
 fn main(){
+    // مكدس أكبر حتى يعمل حد عمق الدوال بأمان على ويندوز.
+    let worker=std::thread::Builder::new().stack_size(64*1024*1024).spawn(run_cli).expect("تعذر بدء المفسر");
+    if worker.join().is_err(){std::process::exit(101);}
+}
+fn run_cli(){
     // Bundled applications run before normal CLI argument handling.
     match read_embedded_app(){
         Ok(Some(modules))=>{let mut vm=Vm::new();stdlib::install(&mut vm);vm.embedded=modules;set_arguments(&mut vm,env::args().skip(1));match vm.run_embedded(){Ok(_)=>emit_output(&mut vm),Err(e)=>{eprintln!("{e}");std::process::exit(1);}}return;},

@@ -148,7 +148,7 @@ fn exit_program(args: Vec<Value>, ctx: &mut HostContext) -> DadResult<Value> {
     if args.len()>1 { return Err(DadError::runtime("اخرج تقبل كود حالة اختيارياً")); }
     let code=if let Some(v)=args.first(){let n=number_arg("اخرج",v)?;if n.fract()!=0.0 || !(0.0..=255.0).contains(&n){return Err(DadError::runtime("كود اخرج يجب أن يكون عدداً صحيحاً من 0 إلى 255"));}n as i32}else{0};
     for line in ctx.output.drain(..) { println!("{line}"); }
-    use std::io::Write; let _=std::io::stdout().flush(); std::process::exit(code)
+    let _=std::io::stdout().flush(); std::process::exit(code)
 }
 fn sleep_ms(args: Vec<Value>, _: &mut HostContext) -> DadResult<Value> {
     arity("انتظر",&args,1)?; let n=number_arg("انتظر",&args[0])?;
@@ -264,7 +264,82 @@ fn date_iso(args: Vec<Value>, _: &mut HostContext) -> DadResult<Value> {
     Ok(Value::String(civil_iso(seconds)))
 }
 
+fn format_number(args: Vec<Value>, _: &mut HostContext) -> DadResult<Value> {
+    if !(2..=3).contains(&args.len()) { return Err(DadError::runtime("نسّق تحتاج رقماً وعدد خانات، وفاصل آلاف اختيارياً (صح/غلط)")); }
+    let n = number_arg("نسّق", &args[0])?;
+    let places = number_arg("نسّق", &args[1])?;
+    if places.fract() != 0.0 || !(0.0..=15.0).contains(&places) { return Err(DadError::runtime("عدد الخانات يجب أن يكون صحيحاً من 0 إلى 15")); }
+    let group = match args.get(2) { None => false, Some(Value::Bool(b)) => *b, Some(_) => return Err(DadError::runtime("الوسيط الثالث لـ نسّق يجب أن يكون صح أو غلط")) };
+    let mut text = format!("{:.*}", places as usize, n);
+    if text.starts_with('-') && text.chars().all(|c| matches!(c, '-' | '0' | '.')) { text.remove(0); }
+    if group {
+        let (sign, rest) = text.split_at(usize::from(text.starts_with('-')));
+        let (int, frac) = rest.split_at(rest.find('.').unwrap_or(rest.len()));
+        let mut grouped = String::new();
+        for (i, c) in int.chars().enumerate() { if i > 0 && (int.len() - i) % 3 == 0 { grouped.push(','); } grouped.push(c); }
+        text = format!("{sign}{grouped}{frac}");
+    }
+    Ok(Value::String(text))
+}
+fn arabic_digits(args: Vec<Value>, _: &mut HostContext) -> DadResult<Value> {
+    arity("أرقام_عربية", &args, 1)?;
+    Ok(Value::String(args[0].stringify().chars().map(|c| match c { '0'..='9' => char::from_u32('٠' as u32 + c as u32 - '0' as u32).unwrap_or(c), other => other }).collect()))
+}
+
+/// فرق التوقيت المحلي بالثواني عند لحظة معيّنة (يشمل التوقيت الصيفي).
+#[cfg(unix)]
+fn local_offset(seconds: i64) -> Option<i64> {
+    use std::os::raw::{c_char, c_int, c_long};
+    #[repr(C)]
+    struct Tm { fields: [c_int; 9], gmtoff: c_long, zone: *const c_char }
+    extern "C" { fn localtime_r(time: *const c_long, out: *mut Tm) -> *mut Tm; }
+    let time = c_long::try_from(seconds).ok()?;
+    let mut tm = Tm { fields: [0; 9], gmtoff: 0, zone: std::ptr::null() };
+    // SAFETY: المؤشران صالحان طوال النداء.
+    if unsafe { localtime_r(&time, &mut tm) }.is_null() { return None; }
+    Some(i64::from(tm.gmtoff))
+}
+#[cfg(windows)]
+fn local_offset(seconds: i64) -> Option<i64> {
+    #[repr(C)]
+    struct Tm { fields: [i32; 9] }
+    extern "C" {
+        fn _localtime64_s(out: *mut Tm, time: *const i64) -> i32;
+        fn _mkgmtime64(tm: *mut Tm) -> i64;
+    }
+    let mut tm = Tm { fields: [0; 9] };
+    // SAFETY: المؤشران صالحان طوال النداء.
+    if unsafe { _localtime64_s(&mut tm, &seconds) } != 0 { return None; }
+    tm.fields[8] = 0;
+    let as_utc = unsafe { _mkgmtime64(&mut tm) };
+    if as_utc == -1 { None } else { Some(as_utc - seconds) }
+}
+#[cfg(not(any(unix, windows)))]
+fn local_offset(_: i64) -> Option<i64> { None }
+
+fn date_local(args: Vec<Value>, _: &mut HostContext) -> DadResult<Value> {
+    if args.len() > 1 { return Err(DadError::runtime("التاريخ_المحلي تقبل وسيطاً واحداً كحد أقصى")); }
+    let seconds = match args.first() {
+        None => SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0),
+        Some(value) => number_arg("التاريخ_المحلي", value)? as i64,
+    };
+    let offset = local_offset(seconds).ok_or_else(|| DadError::runtime("تعذر معرفة التوقيت المحلي لهذه اللحظة"))?;
+    let sign = if offset < 0 { '-' } else { '+' };
+    let text = civil_iso(seconds + offset);
+    Ok(Value::String(format!("{}{sign}{:02}:{:02}", text.trim_end_matches('Z'), offset.abs() / 3600, offset.abs() % 3600 / 60)))
+}
+
 pub fn install(vm: &mut Vm) {
+    let recent: [(&str, &str, &str, &str, NativeFn); 4] = [
+        ("نسّق", "نسّق(رقم, خانات[, فاصل_آلاف])", "ينسق الرقم بعدد خانات عشرية محدد ويعيده نصاً.", "اطبع(نسّق(1 / 3, 2))", format_number),
+        ("نسق", "نسق(رقم, خانات[, فاصل_آلاف])", "اسم بديل لـ نسّق دون تشديد.", "اطبع(نسق(1234567.5, 2, صح))", format_number),
+        ("أرقام_عربية", "أرقام_عربية(قيمة)", "يحول الأرقام في النص إلى أرقام عربية.", "اطبع(أرقام_عربية(2026))", arabic_digits),
+        ("التاريخ_المحلي", "التاريخ_المحلي([ثوان])", "تاريخ ISO 8601 بتوقيت الجهاز مع فرق التوقيت، ويشمل التوقيت الصيفي.", "اطبع(التاريخ_المحلي())", date_local),
+    ];
+    for (name, signature, description, example, function) in recent {
+        vm.define_native_documented(HostFunctionDoc { name: name.into(), signature: signature.into(), description: description.into(), example: example.into() }, function);
+        vm.shadowable.insert(name.into());
+    }
     let docs: [(&str, &str, &str, &str, NativeFn); 34] = [
         ("اطبع", "اطبع(...قيم)", "يطبع القيم مفصولة بمسافة.", "اطبع(\"مرحباً\", 3)", print),
         ("ادخل", "ادخل([رسالة])", "يقرأ سطراً من المستخدم ويعيده كنص.", "متغير الاسم = ادخل(\"اسمك: \")", input),

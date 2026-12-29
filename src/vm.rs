@@ -1,4 +1,4 @@
-use crate::compiler::{Chunk,Instruction,Compiler};
+use crate::compiler::{Chunk,Instruction,Compiler,Source};
 use crate::error::{DadError,DadResult};
 use crate::ast::Literal;
 use crate::{lexer::Lexer,parser::Parser};
@@ -28,7 +28,14 @@ pub struct UserFunction { pub name:String,pub params:Vec<String>,pub chunk:Rc<Ch
 #[derive(Clone)]
 pub enum Value { Number(f64), String(String), Bool(bool), Null, Array(Rc<RefCell<Vec<Value>>>), Map(Rc<RefCell<HashMap<String,Value>>>), Function(Rc<UserFunction>), Native(NativeFn), Host(HostFn), LoopBreak, LoopContinue, ReturnSignal(Box<Value>) }
 impl Value {
-    pub fn stringify(&self)->String { match self { Self::Number(n)=>if n.fract()==0.0{format!("{}",*n as i64)}else{n.to_string()},Self::String(s)=>s.clone(),Self::Bool(b)=>if *b{"صح".into()}else{"غلط".into()},Self::Null=>"لاشئ".into(),Self::Array(a)=>format!("[{}]",a.borrow().iter().map(Value::stringify).collect::<Vec<_>>().join(", ")),Self::Map(m)=>format!("{{{} }}",m.borrow().iter().map(|(k,v)|format!("{k}: {}",v.stringify())).collect::<Vec<_>>().join(", ")),Self::Function(f)=>format!("<دالة {}>",f.name),Self::Native(_)=>"<دالة مدمجة>".into(),Self::Host(_)=>"<دالة مضيفة>".into(),Self::LoopBreak=>"<توقف>".into(),Self::LoopContinue=>"<استمر>".into(),Self::ReturnSignal(v)=>v.stringify()} }
+    pub fn stringify(&self)->String { self.render(&mut Vec::new()) }
+    /// يحفظ سلسلة الحاويات المفتوحة حتى لا تدور الطباعة في حلقة.
+    fn render(&self, open: &mut Vec<usize>)->String { match self {
+        Self::Number(n)=>if n.fract()==0.0&&n.abs()<1e15{format!("{}",*n as i64)}else{n.to_string()},
+        Self::String(s)=>s.clone(),Self::Bool(b)=>if *b{"صح".into()}else{"غلط".into()},Self::Null=>"لاشئ".into(),
+        Self::Array(a)=>{let id=Rc::as_ptr(a) as *const u8 as usize;if open.contains(&id)||open.len()>=256{return "[...]".into();}open.push(id);let s=a.borrow().iter().map(|v|v.render(open)).collect::<Vec<_>>().join(", ");open.pop();format!("[{s}]")},
+        Self::Map(m)=>{let id=Rc::as_ptr(m) as *const u8 as usize;if open.contains(&id)||open.len()>=256{return "{...}".into();}open.push(id);let s=m.borrow().iter().map(|(k,v)|format!("{k}: {}",v.render(open))).collect::<Vec<_>>().join(", ");open.pop();format!("{{{s} }}")},
+        Self::Function(f)=>format!("<دالة {}>",f.name),Self::Native(_)=>"<دالة مدمجة>".into(),Self::Host(_)=>"<دالة مضيفة>".into(),Self::LoopBreak=>"<توقف>".into(),Self::LoopContinue=>"<استمر>".into(),Self::ReturnSignal(v)=>v.render(open)} }
     fn truthy(&self)->bool { !matches!(self,Self::Null|Self::Bool(false)|Self::LoopBreak|Self::LoopContinue) }
 }
 #[derive(Clone)]
@@ -37,6 +44,7 @@ pub struct Binding { pub value:Value,pub constant:bool }
 pub struct Environment { pub values:HashMap<String,Binding>,pub parent:Option<Env> }
 pub type Env=Rc<RefCell<Environment>>;
 impl Environment { pub fn root()->Env{Rc::new(RefCell::new(Self{values:HashMap::new(),parent:None}))} pub fn child(p:Env)->Env{Rc::new(RefCell::new(Self{values:HashMap::new(),parent:Some(p)}))} }
+pub fn embedded_key(parent: &str, path: &str) -> String { format!("{parent}\u{1}{path}") }
 pub fn resolve_module(base: Option<&Path>, path: &str) -> Option<PathBuf> {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let mut candidates: Vec<PathBuf> = Vec::new();
@@ -55,12 +63,12 @@ pub fn resolve_module(base: Option<&Path>, path: &str) -> Option<PathBuf> {
 }
 pub struct Vm {
     pub globals:Env,pub host:HostContext,pub stack:Vec<Value>,pub steps:u64,
-    call_stack:Vec<String>, module_stack:Vec<PathBuf>, loaded_modules:HashSet<PathBuf>, loading_modules:HashSet<PathBuf>,
+    call_stack:Vec<String>, module_stack:Vec<PathBuf>, loaded_modules:HashSet<(usize,PathBuf)>, aliased:HashMap<PathBuf,Value>, scope:(usize,Option<Env>), next_scope:usize, pub shadowable:HashSet<String>, loading_modules:HashSet<PathBuf>,
     pub debug_trace:bool, pub debug_mode:bool, pub trace_log:Vec<String>, pub stats:VmStats, pub max_steps:u64, pub max_call_depth:usize,
     pub embedded:HashMap<String,(String,String)>,
 }
 impl Vm {
-    pub fn new()->Self{let mut stack=Vec::with_capacity(256);stack.reserve(256);Self{globals:Environment::root(),host:HostContext::default(),stack,steps:0,call_stack:Vec::new(),module_stack:Vec::new(),loaded_modules:HashSet::new(),loading_modules:HashSet::new(),debug_trace:false,debug_mode:false,trace_log:Vec::new(),stats:VmStats::default(),max_steps:100_000_000,max_call_depth:1024,embedded:HashMap::new()}}
+    pub fn new()->Self{let mut stack=Vec::with_capacity(256);stack.reserve(256);Self{globals:Environment::root(),host:HostContext::default(),stack,steps:0,call_stack:Vec::new(),module_stack:Vec::new(),loaded_modules:HashSet::new(),aliased:HashMap::new(),scope:(0,None),next_scope:0,shadowable:HashSet::new(),loading_modules:HashSet::new(),debug_trace:false,debug_mode:false,trace_log:Vec::new(),stats:VmStats::default(),max_steps:100_000_000,max_call_depth:1024,embedded:HashMap::new()}}
     #[allow(dead_code)]
     pub fn reset_stats(&mut self){self.steps=0;self.stats=VmStats::default();self.trace_log.clear();}
     #[allow(dead_code)]
@@ -74,6 +82,11 @@ impl Vm {
     fn lookup(env:&Env,n:&str)->DadResult<Value>{let (v,p)={let e=env.borrow();(e.values.get(n).map(|b|b.value.clone()),e.parent.clone())};if let Some(v)=v{Ok(v)}else if let Some(p)=p{Self::lookup(&p,n)}else{Err(DadError::runtime(format!("الاسم '{n}' غير معرّف")))}}
     fn is_constant(env:&Env,n:&str)->bool{let(p,found)={let e=env.borrow();(e.parent.clone(),e.values.get(n).map(|b|b.constant))};if let Some(v)=found{v}else if let Some(parent)=p{Self::is_constant(&parent,n)}else{false}}
     fn define(env:&Env,n:String,v:Value,c:bool)->DadResult<()>{let mut e=env.borrow_mut();if e.values.contains_key(&n){return Err(DadError::runtime(format!("الاسم '{n}' معرّف مسبقاً في هذا النطاق")));}e.values.insert(n,Binding{value:v,constant:c});Ok(())}
+    /// الدوال المضافة حديثاً يجوز لبرنامج قديم أن يعرّف اسماً مثلها.
+    fn define_user(&mut self,env:&Env,n:String,v:Value,c:bool)->DadResult<()>{
+        if Rc::ptr_eq(env,&self.globals)&&self.shadowable.contains(&n){let native=matches!(env.borrow().values.get(&n),Some(b) if matches!(b.value,Value::Native(_)));if native{env.borrow_mut().values.remove(&n);}}
+        Self::define(env,n,v,c)
+    }
     fn assign(env:&Env,n:&str,v:Value)->DadResult<Value>{let p;{let mut e=env.borrow_mut();if let Some(b)=e.values.get_mut(n){if b.constant{return Err(DadError::runtime(format!("لا يمكن تعديل الثابت '{n}'")));}b.value=v.clone();return Ok(v);}p=e.parent.clone();}if let Some(parent)=p{Self::assign(&parent,n,v)}else{Err(DadError::runtime(format!("لا يمكن إسناد قيمة إلى اسم غير معرّف '{n}'")))}}
     fn interpolate(template:&str, env:&Env)->DadResult<String>{
         let chars:Vec<char>=template.chars().collect();
@@ -106,17 +119,45 @@ impl Vm {
         let source=std::fs::read_to_string(&canonical).map_err(|e|DadError::runtime(format!("تعذر قراءة الملف '{}': {e}",canonical.display())))?;
         self.run_module(canonical,source)
     }
+    fn load_path(&mut self,path:&str)->DadResult<(PathBuf,String)>{
+        let parent=self.module_stack.last().map(|p|p.display().to_string()).unwrap_or_default();
+        if let Some((id,source))=self.embedded.get(&embedded_key(&parent,path)).cloned(){return Ok((PathBuf::from(id),source));}
+        let base=self.module_stack.last().and_then(|p|p.parent());
+        let target=resolve_module(base,path).ok_or_else(||DadError::runtime(format!("تعذر العثور على الوحدة أو الحزمة '{path}'")))?;
+        let mut canonical=std::fs::canonicalize(&target).map_err(|e|DadError::runtime(format!("تعذر الوصول إلى الوحدة '{path}': {e}")))?;
+        if canonical.is_dir(){let root=canonical.clone();let manifest=crate::package::Manifest::parse(&root.join("dad.toml")).map_err(|e|DadError::runtime(format!("مجلد الحزمة لا يحتوي manifest صالحاً: {e}")))?;canonical=std::fs::canonicalize(root.join(manifest.entry)).map_err(|e|DadError::runtime(format!("ملف الدخول للحزمة غير موجود: {e}")))?;if !canonical.starts_with(&root){return Err(DadError::runtime("ملف دخول الحزمة يجب أن يبقى داخل مجلدها"));}}
+        let source=std::fs::read_to_string(&canonical).map_err(|e|DadError::runtime(format!("تعذر قراءة الملف '{}': {e}",canonical.display())))?;
+        Ok((canonical,source))
+    }
+    /// يشغّل الوحدة في نطاق خاص ويعيد تعريفاتها العليا في قاموس.
+    fn import_as(&mut self,path:&str)->DadResult<Value>{
+        let (id,source)=self.load_path(path)?;
+        if let Some(v)=self.aliased.get(&id){return Ok(v.clone());}
+        let env=Environment::child(self.globals.clone());
+        self.next_scope+=1;
+        let old=std::mem::replace(&mut self.scope,(self.next_scope,Some(env.clone())));
+        let result=self.run_module(id.clone(),source);
+        self.scope=old;
+        result?;
+        let map:HashMap<String,Value>=env.borrow().values.iter().map(|(k,b)|(k.clone(),b.value.clone())).collect();
+        let value=Value::Map(Rc::new(RefCell::new(map)));
+        self.aliased.insert(id,value.clone());
+        Ok(value)
+    }
     pub fn run_embedded(&mut self)->DadResult<Value>{
         let (module_id,source)=self.embedded.get(EMBEDDED_ENTRY).cloned().ok_or_else(||DadError::runtime("التطبيق المضمن لا يحتوي ملف دخول"))?;
         self.run_module(PathBuf::from(module_id),source)
     }
     fn run_module(&mut self,canonical:PathBuf,source:String)->DadResult<Value>{
-        if self.loaded_modules.contains(&canonical){return Ok(Value::Null);}
+        let key=(self.scope.0,canonical.clone());if self.loaded_modules.contains(&key){return Ok(Value::Null);}
         if self.loading_modules.contains(&canonical){let chain=self.module_stack.iter().map(|p|p.display().to_string()).collect::<Vec<_>>().join(" -> ");return Err(DadError::runtime(format!("تم اكتشاف استيراد دائري: {chain} -> {}",canonical.display())));}
-        let tokens=Lexer::new(&source).scan()?;let mut parser=Parser::new(tokens);let ast=parser.parse()?;let chunk=Compiler::new().compile(&ast)?;
+        let file=canonical.file_name().map(|f|f.to_string_lossy().into_owned()).filter(|f|f!="<entry>").unwrap_or_default();
+        let at=|e:DadError|{let(l,c)=(e.line,e.column);e.attach(&source,&file,l,c)};
+        let tokens=Lexer::new(&source).scan().map_err(at)?;let ast=Parser::new(tokens).parse().map_err(at)?;
+        let chunk=Compiler::with_source(Rc::new(Source{file:file.clone(),text:source.clone()})).compile(&ast).map_err(at)?;
         self.loading_modules.insert(canonical.clone());self.module_stack.push(canonical.clone());
-        let result=self.run(&chunk,self.globals.clone());self.module_stack.pop();self.loading_modules.remove(&canonical);
-        match result {Ok(v)=>{self.loaded_modules.insert(canonical);match v{Value::ReturnSignal(x)=>Ok(*x),x=>Ok(x)}},Err(e)=>Err(e)}
+        let env=self.scope.1.clone().unwrap_or_else(||self.globals.clone());let result=self.run(&chunk,env);self.module_stack.pop();self.loading_modules.remove(&canonical);
+        match result {Ok(v)=>{self.loaded_modules.insert(key);match v{Value::ReturnSignal(x)=>Ok(*x),x=>Ok(x)}},Err(e)=>Err(e)}
     }
     fn pop(&mut self)->DadResult<Value>{self.stack.pop().ok_or_else(||DadError::runtime("مكدس التنفيذ فارغ"))}
     fn run(&mut self,chunk:&Chunk,env:Env)->DadResult<Value>{
@@ -124,11 +165,11 @@ impl Vm {
         while ip<chunk.code.len(){if self.debug_mode{use std::io::{self,Write};loop{print!("\n[مصحح الضاد ip={ip}] (s=خطوة, c=متابعة, q=إنهاء) > ");let _=io::stdout().flush();let mut command=String::new();if io::stdin().read_line(&mut command).is_err(){self.debug_mode=false;break;}match command.trim(){"s"|"خطوة"=>break,"c"|"متابعة"=>{self.debug_mode=false;break;},"q"|"خروج"=>return Err(DadError::runtime("أوقف المستخدم التنفيذ من المصحح")),_=>println!("الأوامر: s خطوة واحدة، c متابعة التنفيذ، q إنهاء.")}}}self.steps+=1;self.stats.instructions=self.steps;if self.steps>self.max_steps{return Err(self.trace_error(DadError::runtime("تم تجاوز حد تعليمات التنفيذ؛ ارفع الحد بالخيار --max-steps عند تشغيل البرنامج")));}if self.debug_trace{self.trace_log.push(format!("{}: {:?}",ip,chunk.code[ip]));}let current=scopes.last().unwrap().clone();
             let step: DadResult<Option<usize>>=(||{match &chunk.code[ip]{
                 Instruction::Constant(l)=>self.stack.push(match l{Literal::Number(n)=>Value::Number(*n),Literal::String(s)=>Value::String(Self::interpolate(s,&current)?),Literal::Bool(b)=>Value::Bool(*b),Literal::Null=>Value::Null}),
-                Instruction::Load(n)=>self.stack.push(Self::lookup(&current,n)?),Instruction::Define(n,c)=>{let v=self.pop()?;Self::define(&current,n.clone(),v,*c)?;},Instruction::Store(n)=>{let v=self.pop()?;let r=Self::assign(&current,n,v)?;self.stack.push(r);},Instruction::CheckMutable(n)=>{if Self::is_constant(&current,n){return Err(DadError::runtime(format!("لا يمكن تعديل عنصر داخل الثابت '{n}'")));}},Instruction::Pop=>{self.pop()?;},
+                Instruction::Load(n)=>self.stack.push(Self::lookup(&current,n)?),Instruction::Define(n,c)=>{let v=self.pop()?;self.define_user(&current,n.clone(),v,*c)?;},Instruction::Store(n)=>{let v=self.pop()?;let r=Self::assign(&current,n,v)?;self.stack.push(r);},Instruction::CheckMutable(n)=>{if Self::is_constant(&current,n){return Err(DadError::runtime(format!("لا يمكن تعديل عنصر داخل الثابت '{n}'")));}},Instruction::Pop=>{self.pop()?;},
                 Instruction::EnterScope=>scopes.push(Environment::child(current)),Instruction::ExitScope=>{if scopes.len()>1{scopes.pop();}},
                 Instruction::Negate=>{let v=self.pop()?;if let Value::Number(n)=v{self.stack.push(Value::Number(-n));}else{return Err(DadError::runtime("المعامل السالب يحتاج رقماً"));}},Instruction::Not=>{let v=self.pop()?;self.stack.push(Value::Bool(!v.truthy()));},
-                Instruction::Jump(t)=>{let depth=Self::scope_depth(chunk,*t);scopes.truncate(depth+1);return Ok(Some(*t));},
-                Instruction::JumpIfFalse(t)=>{if !self.pop()?.truthy(){let depth=Self::scope_depth(chunk,*t);scopes.truncate(depth+1);return Ok(Some(*t));}},
+                Instruction::Jump(t)=>{let depth=chunk.scope_depths[*t];scopes.truncate(depth+1);return Ok(Some(*t));},
+                Instruction::JumpIfFalse(t)=>{if !self.pop()?.truthy(){let depth=chunk.scope_depths[*t];scopes.truncate(depth+1);return Ok(Some(*t));}},
                 Instruction::JumpIfFalseKeep(t)=>{let v=self.stack.last().ok_or_else(||DadError::runtime("مكدس التنفيذ فارغ"))?;if !v.truthy(){return Ok(Some(*t));}self.pop()?;},
                 Instruction::JumpIfTrueKeep(t)=>{let v=self.stack.last().ok_or_else(||DadError::runtime("مكدس التنفيذ فارغ"))?;if v.truthy(){return Ok(Some(*t));}self.pop()?;},
                 Instruction::Add|Instruction::Sub|Instruction::Mul|Instruction::Div|Instruction::Mod|Instruction::Equal|Instruction::NotEqual|Instruction::Less|Instruction::LessEqual|Instruction::Greater|Instruction::GreaterEqual|Instruction::And|Instruction::Or=>{let b=self.pop()?;let a=self.pop()?;self.stack.push(Self::binary(&chunk.code[ip],a,b)?);},
@@ -167,25 +208,56 @@ impl Vm {
                 Instruction::MakeMap(keys)=>{let mut m=HashMap::new();for k in keys.iter().rev(){m.insert(k.clone(),self.pop()?);}self.stack.push(Value::Map(Rc::new(RefCell::new(m))));},
                 Instruction::Index=>{let index=self.pop()?;let object=self.pop()?;self.stack.push(Self::get_index(object,index)?);},
                 Instruction::SetIndex=>{let value=self.pop()?;let index=self.pop()?;let object=self.pop()?;Self::set_index(object,index,value.clone())?;self.stack.push(value);},
-                Instruction::ForEach(name,sub)=>{let iter=self.pop()?;let items=match iter{Value::Array(a)=>a.borrow().clone(),Value::String(s)=>s.chars().map(|c|Value::String(c.to_string())).collect(),_=>return Err(DadError::runtime("لكل تتطلب مصفوفة أو نصاً"))};for item in items{let local=Environment::child(current.clone());Self::define(&local,name.clone(),item,false)?;match self.run(sub,local)?{Value::LoopBreak=>break,Value::LoopContinue=>continue,Value::ReturnSignal(v)=>{self.stack.push(*v);return Ok(Some(usize::MAX-3));},_=>{}}}},
-                Instruction::Break=>return Ok(Some(usize::MAX-1)),Instruction::Continue=>return Ok(Some(usize::MAX-2)),
-                Instruction::Import(path)=>{
-                    if let Some((module_id,source))=self.embedded.get(path).cloned(){
-                        self.run_module(PathBuf::from(module_id),source)?;
-                    } else {
-                        let base=self.module_stack.last().and_then(|p|p.parent());
-                        let target=resolve_module(base,path).ok_or_else(||DadError::runtime(format!("تعذر العثور على الوحدة أو الحزمة '{path}'")))?;
-                        self.execute_file(&target)?;
+                Instruction::ForEach(name,value_name,sub)=>{
+                    let iter=self.pop()?;let pair=value_name.is_some();
+                    let number=|i:usize|Value::Number(i as f64);
+                    // لقطة قبل البدء، فتعديل الحاوية داخل الحلقة لا يغيّر عدد اللفات.
+                    let items:Vec<(Value,Option<Value>)>=match iter{
+                        Value::Array(a)=>a.borrow().iter().cloned().enumerate().map(|(i,v)|if pair{(number(i),Some(v))}else{(v,None)}).collect(),
+                        Value::String(s)=>s.chars().map(|c|Value::String(c.to_string())).enumerate().map(|(i,v)|if pair{(number(i),Some(v))}else{(v,None)}).collect(),
+                        Value::Map(m)=>{let m=m.borrow();let mut keys:Vec<&String>=m.keys().collect();keys.sort();keys.into_iter().map(|k|(Value::String(k.clone()),pair.then(||m[k].clone()))).collect()},
+                        _=>return Err(DadError::runtime("لكل تتطلب مصفوفة أو نصاً أو قاموساً"))};
+                    for (first,second) in items{
+                        let local=Environment::child(current.clone());Self::define(&local,name.clone(),first,false)?;
+                        if let (Some(n),Some(v))=(value_name,second){Self::define(&local,n.clone(),v,false)?;}
+                        match self.run(sub,local)?{Value::LoopBreak=>break,Value::LoopContinue=>continue,Value::ReturnSignal(v)=>{self.stack.push(*v);return Ok(Some(usize::MAX-3));},_=>{}}
                     }
                 },
+                Instruction::Finally(body,cleanup,on_continue)=>{
+                    let depth=self.stack.len();
+                    let result=self.run(body,current.clone());
+                    self.stack.truncate(depth);
+                    // خروج صريح من «أخيراً» (خطأ أو ارجع أو توقف) يغلب نتيجة «حاول».
+                    let cleaned=self.run(cleanup,current.clone())?;
+                    let outcome=if matches!(cleaned,Value::Null){result?}else{cleaned};
+                    match outcome{
+                        Value::ReturnSignal(v)=>{self.stack.push(*v);return Ok(Some(usize::MAX-3));},
+                        Value::LoopBreak=>return Ok(Some(ip+2)),
+                        Value::LoopContinue=>return Ok(Some(*on_continue)),
+                        _=>{}
+                    }
+                },
+                Instruction::Break=>return Ok(Some(usize::MAX-1)),Instruction::Continue=>return Ok(Some(usize::MAX-2)),
+                Instruction::Import(path)=>{
+                    let (id,source)=self.load_path(path)?;
+                    self.run_module(id,source)?;
+                },
+                Instruction::ImportAs(path,alias)=>{let v=self.import_as(path)?;self.define_user(&current,alias.clone(),v,true)?;},
             }Ok(None)})();
             self.stats.peak_stack=self.stats.peak_stack.max(self.stack.len());
-            match step {Err(e)=>{if let Some(handler)=handlers.pop(){self.stack.truncate(handler.stack_depth);scopes.truncate(handler.scope_depth.max(1));self.stack.push(Value::String(e.to_string()));ip=handler.target;continue;}return Err(self.trace_error(e));},Ok(Some(target)) if target==usize::MAX-1=>return Ok(Value::LoopBreak),Ok(Some(target)) if target==usize::MAX-2=>return Ok(Value::LoopContinue),Ok(Some(target)) if target==usize::MAX-3=>{let value=self.stack.pop().unwrap_or(Value::Null);return Ok(Value::ReturnSignal(Box::new(value)));},Ok(Some(target)) if target==usize::MAX=>{let value=self.stack.pop().unwrap_or(Value::Null);return Ok(Value::ReturnSignal(Box::new(value)));},Ok(Some(target))=>{ip=target;continue;},Ok(None)=>{}}
+            match step {Err(e)=>{let (l,c)=chunk.positions.get(ip).copied().unwrap_or((0,0));let mut e=if e.line==0{e.attach(&chunk.source.text,&chunk.source.file,l,c)}else{e};if let Some(handler)=handlers.pop(){e.context.clear();self.stack.truncate(handler.stack_depth);scopes.truncate(handler.scope_depth.max(1));self.stack.push(Value::String(e.to_string()));ip=handler.target;continue;}return Err(self.trace_error(e));},Ok(Some(target)) if target==usize::MAX-1=>return Ok(Value::LoopBreak),Ok(Some(target)) if target==usize::MAX-2=>return Ok(Value::LoopContinue),Ok(Some(target)) if target==usize::MAX-3=>{let value=self.stack.pop().unwrap_or(Value::Null);return Ok(Value::ReturnSignal(Box::new(value)));},Ok(Some(target)) if target==usize::MAX=>{let value=self.stack.pop().unwrap_or(Value::Null);return Ok(Value::ReturnSignal(Box::new(value)));},Ok(Some(target))=>{ip=target;continue;},Ok(None)=>{}}
             ip+=1;
         }Ok(Value::Null)
     }
-    fn trace_error(&self,mut e:DadError)->DadError{if !self.call_stack.is_empty() && !e.message.contains("تتبع الاستدعاءات"){let trace=self.call_stack.iter().rev().map(|n|format!("  في الدالة '{n}'")).collect::<Vec<_>>().join("\n");e.message=format!("{}\nتتبع الاستدعاءات:\n{}",e.message,trace);}e}
-    fn scope_depth(chunk:&Chunk,target:usize)->usize{let mut depth=0usize;for ins in chunk.code.iter().take(target){match ins{Instruction::EnterScope=>depth+=1,Instruction::ExitScope=>depth=depth.saturating_sub(1),_=>{}}}depth}
+    fn trace_error(&self,mut e:DadError)->DadError{
+        if self.call_stack.is_empty()||e.message.contains("تتبع الاستدعاءات"){return e;}
+        let mut lines:Vec<(&String,usize)>=Vec::new();
+        for name in self.call_stack.iter().rev(){match lines.last_mut(){Some((n,count)) if *n==name=>*count+=1,_=>lines.push((name,1))}}
+        let total=lines.len();
+        let mut trace=lines.iter().take(20).map(|(n,count)|if *count>1{format!("  في الدالة '{n}' (تكررت {count} مرة)")}else{format!("  في الدالة '{n}'")}).collect::<Vec<_>>().join("\n");
+        if total>20{trace.push_str(&format!("\n  … و{} مستوى آخر",total-20));}
+        e.message=format!("{}\nتتبع الاستدعاءات:\n{}",e.message,trace);e
+    }
     fn index_number(v:Value)->DadResult<usize>{if let Value::Number(n)=v{if n>=0.0&&n.fract()==0.0{Ok(n as usize)}else{Err(DadError::runtime("فهرس المصفوفة يجب أن يكون عدداً صحيحاً غير سالب"))}}else{Err(DadError::runtime("فهرس المصفوفة يجب أن يكون رقماً"))}}
     fn get_index(object:Value,index:Value)->DadResult<Value>{match object{Value::Array(a)=>{let i=Self::index_number(index)?;a.borrow().get(i).cloned().ok_or_else(||DadError::runtime(format!("فهرس المصفوفة خارج الحدود: {i}")))},Value::Map(m)=>{if let Value::String(k)=index{m.borrow().get(&k).cloned().ok_or_else(||DadError::runtime(format!("مفتاح القاموس غير موجود: {k}")))}else{Err(DadError::runtime("مفتاح القاموس يجب أن يكون نصاً"))}},Value::String(s)=>{let i=Self::index_number(index)?;s.chars().nth(i).map(|c|Value::String(c.to_string())).ok_or_else(||DadError::runtime("فهرس النص خارج الحدود"))},_=>Err(DadError::runtime("لا يمكن فهرسة هذه القيمة"))}}
     fn set_index(object:Value,index:Value,value:Value)->DadResult<()>{match object{Value::Array(a)=>{let i=Self::index_number(index)?;let mut a=a.borrow_mut();if i>=a.len(){return Err(DadError::runtime(format!("فهرس المصفوفة خارج الحدود: {i}")));}a[i]=value;Ok(())},Value::Map(m)=>{if let Value::String(k)=index{m.borrow_mut().insert(k,value);Ok(())}else{Err(DadError::runtime("مفتاح القاموس يجب أن يكون نصاً"))}},_=>Err(DadError::runtime("يمكن تعديل عناصر المصفوفة والقاموس فقط"))}}

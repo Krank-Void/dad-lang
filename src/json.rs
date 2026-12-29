@@ -9,7 +9,10 @@ use std::rc::Rc;
 struct Reader {
     chars: Vec<char>,
     pos: usize,
+    depth: usize,
 }
+
+const MAX_DEPTH: usize = 256;
 
 impl Reader {
     fn error<T>(&self, message: &str) -> DadResult<T> {
@@ -30,8 +33,13 @@ impl Reader {
     fn value(&mut self) -> DadResult<Value> {
         self.skip_space();
         match self.peek() {
-            Some('{') => self.object(),
-            Some('[') => self.array(),
+            Some(c @ ('{' | '[')) => {
+                if self.depth >= MAX_DEPTH { return self.error("JSON متداخل أكثر من اللازم (الحد 256)"); }
+                self.depth += 1;
+                let v = if c == '{' { self.object() } else { self.array() };
+                self.depth -= 1;
+                v
+            }
             Some('"') => Ok(Value::String(self.string()?)),
             Some('t') => { self.literal("true")?; Ok(Value::Bool(true)) }
             Some('f') => { self.literal("false")?; Ok(Value::Bool(false)) }
@@ -131,7 +139,7 @@ impl Reader {
 }
 
 pub fn parse(source: &str) -> DadResult<Value> {
-    let mut reader = Reader { chars: source.chars().collect(), pos: 0 };
+    let mut reader = Reader { chars: source.chars().collect(), pos: 0, depth: 0 };
     let value = reader.value()?;
     reader.skip_space();
     if reader.pos != reader.chars.len() { return reader.error("يوجد نص زائد بعد نهاية JSON"); }
@@ -163,6 +171,7 @@ fn number_text(value: f64) -> DadResult<String> {
 
 fn write_value(value: &Value, indent: Option<usize>, depth: usize, out: &mut String) -> DadResult<()> {
     let pad = |depth: usize| -> String { match indent { Some(step) => "\n".to_string() + &" ".repeat(step * depth), None => String::new() } };
+    if depth > MAX_DEPTH { return Err(DadError::runtime("لا يمكن تحويل القيمة إلى JSON: متداخلة جداً أو تحتوي نفسها")); }
     match value {
         Value::Null => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),

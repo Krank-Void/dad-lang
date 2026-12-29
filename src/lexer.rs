@@ -48,7 +48,11 @@ impl Lexer {
                 '&' if self.peek_next() == '&' => { self.advance(); self.advance(); out.push(self.token(TokenKind::And,line,col)); },
                 '|' if self.peek_next() == '|' => { self.advance(); self.advance(); out.push(self.token(TokenKind::Or,line,col)); },
                 '"' | '\'' => { let quote = self.advance(); let mut value = String::new(); while self.peek() != quote && self.peek() != '\0' { let ch = self.advance(); if ch == '\\' { let e = self.advance(); value.push(match e { 'n' => '\n', 't' => '\t', 'r' => '\r', other => other }); } else { value.push(ch); } } if self.peek() == '\0' { return Err(DadError::new("نص غير مغلق",line,col)); } self.advance(); out.push(self.token(TokenKind::String(value),line,col)); },
-                d if Self::digit(d).is_some() => { let mut s = String::new(); while let Some(n) = Self::digit(self.peek()) { s.push(n); self.advance(); } if self.peek() == '.' && Self::digit(self.peek_next()).is_some() { s.push('.'); self.advance(); while let Some(n) = Self::digit(self.peek()) { s.push(n); self.advance(); } } let n = s.parse::<f64>().map_err(|_| DadError::new("رقم غير صالح",line,col))?; out.push(self.token(TokenKind::Number(n),line,col)); },
+                d if Self::digit(d).is_some() => { let mut s = String::new(); while let Some(n) = Self::digit(self.peek()) { s.push(n); self.advance(); } if self.peek() == '.' && Self::digit(self.peek_next()).is_some() { s.push('.'); self.advance(); while let Some(n) = Self::digit(self.peek()) { s.push(n); self.advance(); } } if matches!(self.peek(), 'e' | 'E') {
+                    let sign = matches!(self.peek_next(), '+' | '-');
+                    let first = self.chars.get(self.current + if sign { 2 } else { 1 }).copied().unwrap_or('\0');
+                    if Self::digit(first).is_some() { s.push('e'); self.advance(); if sign { s.push(self.advance()); } while let Some(n) = Self::digit(self.peek()) { s.push(n); self.advance(); } }
+                } let n = s.parse::<f64>().map_err(|_| DadError::new("رقم غير صالح",line,col))?; if !n.is_finite() { return Err(DadError::new("الرقم أكبر من الحد المسموح",line,col)); } out.push(self.token(TokenKind::Number(n),line,col)); },
                 a if Self::ident_start(a) => { let mut s = String::new(); while Self::ident_part(self.peek()) { s.push(self.advance()); } out.push(self.token(Self::keyword(&s),line,col)); },
                 other => return Err(DadError::new(format!("رمز غير معروف: {other}"),line,col)),
             }
