@@ -1,0 +1,71 @@
+{
+  "name": "dad-lang",
+  "displayName": "الضاد — Dad Language",
+  "description": "Arabic programming language support for Dad 0.6.1: syntax, snippets, vivid theme, and Arabic-friendly editor defaults.",
+  "version": "0.6.1",
+  "publisher": "dad-lang-community",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Themes"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "dad",
+        "aliases": [
+          "Dad",
+          "الضاد",
+          "dad-lang"
+        ],
+        "extensions": [
+          ".dad"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "dad",
+        "scopeName": "source.dad",
+        "path": "./syntaxes/dad.tmLanguage.json"
+      }
+    ],
+    "themes": [
+      {
+        "label": "Dad Vivid",
+        "uiTheme": "vs-dark",
+        "path": "./themes/dad-vivid.json"
+      }
+    ],
+    "configurationDefaults": {
+      "[dad]": {
+        "editor.wordWrap": "on",
+        "editor.fontFamily": "'Cascadia Code', 'Noto Sans Arabic', 'Segoe UI', monospace",
+        "editor.fontLigatures": false,
+        "editor.renderControlCharacters": false,
+        "editor.unicodeHighlight.ambiguousCharacters": false,
+        "editor.unicodeHighlight.invisibleCharacters": false,
+        "editor.unicodeHighlight.nonBasicASCII": false,
+        "editor.bracketPairColorization.enabled": true,
+        "editor.guides.bracketPairs": true,
+        "editor.wordPattern": "[\\p{L}_][\\p{L}\\p{N}_]*",
+        "editor.unicodeHighlight.allowedCharacters": {
+          "أ": true,
+          "إ": true,
+          "آ": true,
+          "ى": true,
+          "ة": true
+        }
+      }
+    },
+    "snippets": [
+      {
+        "language": "dad",
+        "path": "./snippets/dad.json"
+      }
+    ]
+  }
+}
