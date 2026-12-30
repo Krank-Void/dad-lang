@@ -9,7 +9,7 @@
 
 النسخة الحالية: **0.8.0** — سجل التغييرات في [`CHANGELOG.md`](CHANGELOG.md).
 
-**الإضافة متوفرة على VS Code:** [الضاد — Dad Language](https://marketplace.visualstudio.com/items?itemName=krankvoid.dad-language) — ثبّتها بالأمر `code --install-extension krankvoid.dad-language`.
+**الإضافة متوفرة على VS Code:** [الضاد — Dad Language](https://marketplace.visualstudio.com/items?itemName=krankvoid.dad-language) — ثبّتها بالأمر `code --install-extension krankvoid.dad-language`. المترجم مضمّن جواها لويندوز ولينكس وماك، فمش محتاج تنزّل حاجة تانية.
 
 ## التثبيت
 
@@ -21,6 +21,21 @@ cargo test
 ```
 
 الملف التنفيذي الناتج: `target/release/dad` (أو `dad.exe` على ويندوز).
+
+## المترجم الجاهز
+
+مش لازم تبني المشروع بنفسك. نزّل الملف الجاهز لنظامك من [صفحة الإصدارات](https://github.com/Krank-Void/dad-lang/releases):
+
+| النظام | الملف |
+| --- | --- |
+| ويندوز 64-bit | `dad-0.8.0-windows-x64.exe` |
+| لينكس 64-bit | `dad-0.8.0-linux-x64` |
+| ماك Intel | `dad-0.8.0-macos-x64` |
+| ماك Apple Silicon | `dad-0.8.0-macos-arm64` |
+
+على لينكس وماك: `chmod +x` للملف، وحطه في PATH باسم `dad`. على ويندوز: سمّيه `dad.exe` وحطه في مجلد موجود في PATH.
+
+نفس المترجم موجود جوه إضافة VS Code، فلو بتستخدم الإضافة مش محتاج تنزّله.
 
 ## أول برنامج
 
