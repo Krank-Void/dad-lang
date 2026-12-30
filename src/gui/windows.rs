@@ -25,6 +25,8 @@ struct Msg { hwnd: Hwnd, message: u32, wparam: Wparam, lparam: Lparam, time: u32
 #[repr(C)]
 struct Rect { left: i32, top: i32, right: i32, bottom: i32 }
 #[repr(C)]
+struct Size { cx: i32, cy: i32 }
+#[repr(C)]
 struct WndClassW {
     style: u32,
     lpfn_wnd_proc: Option<unsafe extern "system" fn(Hwnd, u32, Wparam, Lparam) -> Lresult>,
@@ -87,6 +89,17 @@ extern "system" {
     fn SetBkMode(hdc: Hdc, mode: i32) -> i32;
 }
 
+#[link(name = "usp10")]
+extern "system" {
+    fn ScriptStringAnalyse(hdc: Hdc, string: *const c_void, c_string: i32, c_glyphs: i32,
+        charset: i32, flags: u32, req_width: i32, control: *mut c_void, state: *mut c_void,
+        dx: *const i32, tabdef: *mut c_void, in_class: *const u8, ssa: *mut *mut c_void) -> i32;
+    fn ScriptStringOut(ssa: *mut c_void, x: i32, y: i32, options: u32, rect: *const Rect,
+        min_sel: i32, max_sel: i32, disabled: i32) -> i32;
+    fn ScriptString_pSize(ssa: *const c_void) -> *const Size;
+    fn ScriptStringFree(ssa: *mut *mut c_void) -> i32;
+}
+
 const WS_OVERLAPPEDWINDOW: u32 = 0x00CF_0000;
 const SW_SHOWNORMAL: i32 = 1;
 const CS_HREDRAW: u32 = 0x0002;
@@ -102,6 +115,7 @@ const DT_SINGLELINE: u32 = 0x0000_0020;
 const DT_RIGHT: u32 = 0x0000_0002;
 const DT_LEFT: u32 = 0x0000_0000;
 const DT_NOPREFIX: u32 = 0x0000_0800;
+const SSA_GLYPHS: u32 = 0x0000_0800;
 const WM_DESTROY: u32 = 0x0002;
 const WM_CLOSE: u32 = 0x0010;
 const WM_PAINT: u32 = 0x000F;
@@ -265,12 +279,45 @@ fn draw_text_items(backend: &Backend, texts: &[Item]) {
                 let format = DT_SINGLELINE | DT_NOPREFIX | DT_VCENTER
                     | match align { Align::Center => DT_CENTER, Align::Left => DT_LEFT, Align::Right => DT_RIGHT };
                 let utf16: Vec<u16> = text.encode_utf16().collect();
-                DrawTextW(backend.mem_dc, utf16.as_ptr(), utf16.len() as i32, &mut rect, format);
+                draw_text(backend.mem_dc, &utf16, *x as i32, *y as i32, *w, *size, backend.width as f32, align, &mut rect, format);
                 SelectObject(backend.mem_dc, previous);
                 DeleteObject(font as *mut c_void);
             }
         }
     }
+}
+
+unsafe fn draw_text(hdc: Hdc, text: &[u16], x: i32, y: i32, w: f32, size: f32, window_width: f32, align: &Align, rect: &mut Rect, format: u32) {
+    let len = text.len() as i32;
+    if len == 0 {
+        return;
+    }
+    let glyphs = len * 3 / 2 + 16;
+    let mut ssa: *mut c_void = std::ptr::null_mut();
+    let analysed = ScriptStringAnalyse(
+        hdc, text.as_ptr() as *const c_void, len, glyphs, DEFAULT_CHARSET as i32, SSA_GLYPHS, 0,
+        std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null(), std::ptr::null_mut(),
+        std::ptr::null(), &mut ssa,
+    );
+    if analysed < 0 || ssa.is_null() {
+        DrawTextW(hdc, text.as_ptr(), len, rect, format);
+        return;
+    }
+    let measured = ScriptString_pSize(ssa);
+    let (cx, cy) = if measured.is_null() { (0, 0) } else { ((*measured).cx, (*measured).cy) };
+    let left = if w > 0.0 { x } else { 0 };
+    let span = if w > 0.0 { w } else { window_width };
+    let draw_x = match align {
+        Align::Left => left,
+        Align::Center => left + (span as i32 - cx) / 2,
+        Align::Right => left + span as i32 - cx,
+    };
+    let draw_y = y + ((size * 2.0) as i32 - cy) / 2;
+    let drawn = ScriptStringOut(ssa, draw_x, draw_y, 0, std::ptr::null(), 0, 0, 0);
+    if drawn < 0 {
+        DrawTextW(hdc, text.as_ptr(), len, rect, format);
+    }
+    ScriptStringFree(&mut ssa);
 }
 
 fn copy_canvas_to_dib(backend: &Backend, state: &super::GuiState) {
