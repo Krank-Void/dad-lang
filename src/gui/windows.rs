@@ -87,6 +87,7 @@ extern "system" {
         strike: u32, charset: u32, out_prec: u32, clip_prec: u32, quality: u32, pitch: u32, face: *const u16) -> Hfont;
     fn SetTextColor(hdc: Hdc, color: u32) -> u32;
     fn SetBkMode(hdc: Hdc, mode: i32) -> i32;
+    fn GetTextExtentPoint32W(hdc: Hdc, text: *const u16, len: i32, size: *mut Size) -> i32;
 }
 
 #[link(name = "usp10")]
@@ -115,7 +116,7 @@ const DT_SINGLELINE: u32 = 0x0000_0020;
 const DT_RIGHT: u32 = 0x0000_0002;
 const DT_LEFT: u32 = 0x0000_0000;
 const DT_NOPREFIX: u32 = 0x0000_0800;
-const SSA_GLYPHS: u32 = 0x0000_0800;
+const SSA_GLYPHS: u32 = 0x0000_0080;
 const WM_DESTROY: u32 = 0x0002;
 const WM_CLOSE: u32 = 0x0010;
 const WM_PAINT: u32 = 0x000F;
@@ -292,19 +293,25 @@ unsafe fn draw_text(hdc: Hdc, text: &[u16], x: i32, y: i32, w: f32, size: f32, w
     if len == 0 {
         return;
     }
-    let glyphs = len * 3 / 2 + 16;
+    let glyphs = len + len / 2 + 16;
     let mut ssa: *mut c_void = std::ptr::null_mut();
     let analysed = ScriptStringAnalyse(
-        hdc, text.as_ptr() as *const c_void, len, glyphs, DEFAULT_CHARSET as i32, SSA_GLYPHS, 0,
+        hdc, text.as_ptr() as *const c_void, len, glyphs, -1, SSA_GLYPHS, 0,
         std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null(), std::ptr::null_mut(),
         std::ptr::null(), &mut ssa,
     );
-    if analysed < 0 || ssa.is_null() {
+    if analysed != 0 || ssa.is_null() {
         DrawTextW(hdc, text.as_ptr(), len, rect, format);
         return;
     }
-    let measured = ScriptString_pSize(ssa);
-    let (cx, cy) = if measured.is_null() { (0, 0) } else { ((*measured).cx, (*measured).cy) };
+    let mut measured = Size { cx: 0, cy: 0 };
+    let size_ptr = ScriptString_pSize(ssa);
+    if size_ptr.is_null() {
+        GetTextExtentPoint32W(hdc, text.as_ptr(), len, &mut measured);
+    } else {
+        measured = Size { cx: (*size_ptr).cx, cy: (*size_ptr).cy };
+    }
+    let (cx, cy) = (measured.cx, measured.cy);
     let left = if w > 0.0 { x } else { 0 };
     let span = if w > 0.0 { w } else { window_width };
     let draw_x = match align {
@@ -314,7 +321,7 @@ unsafe fn draw_text(hdc: Hdc, text: &[u16], x: i32, y: i32, w: f32, size: f32, w
     };
     let draw_y = y + ((size * 2.0) as i32 - cy) / 2;
     let drawn = ScriptStringOut(ssa, draw_x, draw_y, 0, std::ptr::null(), 0, 0, 0);
-    if drawn < 0 {
+    if drawn != 0 {
         DrawTextW(hdc, text.as_ptr(), len, rect, format);
     }
     ScriptStringFree(&mut ssa);
