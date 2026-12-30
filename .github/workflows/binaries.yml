@@ -1,0 +1,41 @@
+name: Binaries
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            key: win32-x64
+            file: dad.exe
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            key: linux-x64
+            file: dad
+          - os: macos-13
+            target: x86_64-apple-darwin
+            key: darwin-x64
+            file: dad
+          - os: macos-14
+            target: aarch64-apple-darwin
+            key: darwin-arm64
+            file: dad
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: cargo build --release --target ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.key }}
+          path: target/${{ matrix.target }}/release/${{ matrix.file }}
+          if-no-files-found: error
