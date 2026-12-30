@@ -1,9 +1,10 @@
 {
-  "name": "dad-lang",
+  "name": "dad-language",
   "displayName": "الضاد — Dad Language",
   "description": "Arabic programming language support for Dad 0.8.0: syntax, snippets, vivid theme, and Arabic-friendly editor defaults.",
   "version": "0.8.0",
-  "publisher": "dad-lang-community",
+  "publisher": "krankvoid",
+  "icon": "icon.png",
   "engines": {
     "vscode": "^1.75.0"
   },
@@ -11,6 +12,11 @@
     "Programming Languages",
     "Themes"
   ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Krank-Void/dad-lang"
+  },
+  "license": "MIT",
   "contributes": {
     "languages": [
       {
@@ -67,6 +73,5 @@
         "path": "./snippets/dad.json"
       }
     ]
-  },
-  "license": "MIT"
+  }
 }
