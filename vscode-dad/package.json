@@ -2,7 +2,7 @@
   "name": "dad-language",
   "displayName": "الضاد — Dad Language",
   "description": "Arabic programming language support for Dad 0.8.0: syntax, snippets, vivid theme, Arabic-friendly defaults, and a Run command with the compiler bundled.",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "publisher": "krankvoid",
   "icon": "icon.png",
   "engines": {

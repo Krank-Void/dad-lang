@@ -11,7 +11,12 @@ function binaryPath(context) {
 
 function ensureBinary(context) {
     const bin = binaryPath(context);
-    if (fs.existsSync(bin)) return bin;
+    if (fs.existsSync(bin)) {
+        if (process.platform !== 'win32') {
+            try { fs.chmodSync(bin, 0o755); } catch (e) { /* read-only install */ }
+        }
+        return bin;
+    }
     vscode.window.showErrorMessage(
         `مترجم الضاد مش موجود لنظامك (${process.platform}-${process.arch}). حمّله من ريبو المشروع.`,
         'افتح الريبو'
@@ -60,7 +65,12 @@ async function buildFile(context) {
     if (editor.document.isDirty) await editor.document.save();
     const bin = ensureBinary(context);
     if (!bin) return;
-    terminal().sendText(`${quote(bin)} build ${quote(editor.document.uri.fsPath)}`);
+    const src = editor.document.uri.fsPath;
+    const out = path.join(
+        path.dirname(src),
+        path.basename(src, path.extname(src)) + (process.platform === 'win32' ? '.exe' : '')
+    );
+    terminal().sendText(`${quote(bin)} build ${quote(src)} -o ${quote(out)}`);
 }
 
 function activate(context) {
