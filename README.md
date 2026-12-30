@@ -9,6 +9,8 @@
 
 النسخة الحالية: **0.8.0** — سجل التغييرات في [`CHANGELOG.md`](CHANGELOG.md).
 
+**الإضافة متوفرة على VS Code:** [الضاد — Dad Language](https://marketplace.visualstudio.com/items?itemName=krankvoid.dad-language) — ثبّتها بالأمر `code --install-extension krankvoid.dad-language`.
+
 ## التثبيت
 
 ```bash
