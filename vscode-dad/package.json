@@ -1,8 +1,8 @@
 {
   "name": "dad-language",
   "displayName": "الضاد — Dad Language",
-  "description": "Arabic programming language support for Dad 0.8.0: syntax, snippets, vivid theme, and Arabic-friendly editor defaults.",
-  "version": "0.8.0",
+  "description": "Arabic programming language support for Dad 0.8.0: syntax, snippets, vivid theme, Arabic-friendly defaults, and a Run command with the compiler bundled.",
+  "version": "0.8.1",
   "publisher": "krankvoid",
   "icon": "icon.png",
   "engines": {
@@ -72,6 +72,45 @@
         "language": "dad",
         "path": "./snippets/dad.json"
       }
+    ],
+    "commands": [
+      {
+        "command": "dad.run",
+        "title": "شغّل الملف",
+        "category": "الضاد"
+      },
+      {
+        "command": "dad.build",
+        "title": "صدّر تطبيق مستقل",
+        "category": "الضاد"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "dad.run",
+          "when": "editorLangId == dad",
+          "group": "navigation@1"
+        },
+        {
+          "command": "dad.build",
+          "when": "editorLangId == dad",
+          "group": "navigation@2"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "dad.run",
+        "key": "ctrl+f5",
+        "when": "editorLangId == dad"
+      }
     ]
-  }
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:dad",
+    "onCommand:dad.run",
+    "onCommand:dad.build"
+  ]
 }
