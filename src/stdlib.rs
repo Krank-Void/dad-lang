@@ -404,5 +404,6 @@ pub fn install(vm: &mut Vm) {
     for (name, signature, description, example, function) in extra {
         vm.define_native_documented(HostFunctionDoc { name: name.into(), signature: signature.into(), description: description.into(), example: example.into() }, function);
     }
+    crate::gui::install(vm);
     crate::prelude::install(vm).expect("فشل تحميل المكتبة التمهيدية");
 }

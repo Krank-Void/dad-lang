@@ -1,4 +1,4 @@
-mod ast; mod compiler; mod error; mod json; mod lexer; mod package; mod parser; mod prelude; mod stdlib; mod token; mod vm;
+mod ast; mod compiler; mod error; mod gui; mod json; mod lexer; mod package; mod parser; mod prelude; mod stdlib; mod token; mod vm;
 use crate::compiler::Compiler;
 use crate::error::DadResult;
 use crate::lexer::Lexer;

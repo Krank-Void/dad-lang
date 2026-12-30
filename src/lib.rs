@@ -15,3 +15,4 @@ pub mod vm;
 
 pub use error::{DadError, DadResult};
 pub use vm::{HostContext, HostFunctionDoc, HostFn, NativeFn, Value, Vm};
+pub mod gui;
