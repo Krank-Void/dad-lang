@@ -48,6 +48,10 @@ struct PaintStruct { hdc: Hdc, f_erase: i32, rc_paint: Rect, f_restore: i32, f_i
 
 extern "system" {
     fn GetModuleHandleW(name: *const u16) -> Hinstance;
+}
+
+#[link(name = "user32")]
+extern "system" {
     fn RegisterClassW(class: *const WndClassW) -> u16;
     fn CreateWindowExW(ex: u32, class: *const u16, title: *const u16, style: u32,
         x: i32, y: i32, w: i32, h: i32, parent: Hwnd, menu: *mut c_void, inst: Hinstance, param: *mut c_void) -> Hwnd;
@@ -63,6 +67,15 @@ extern "system" {
     fn EndPaint(hwnd: Hwnd, ps: *const PaintStruct) -> i32;
     fn GetDC(hwnd: Hwnd) -> Hdc;
     fn ReleaseDC(hwnd: Hwnd, hdc: Hdc) -> i32;
+    fn DrawTextW(hdc: Hdc, text: *const u16, len: i32, rect: *mut Rect, format: u32) -> i32;
+    fn LoadCursorW(inst: Hinstance, name: *const u16) -> Hcursor;
+    fn SetProcessDPIAware() -> i32;
+    fn SetFocus(hwnd: Hwnd) -> Hwnd;
+    fn AdjustWindowRect(rect: *mut Rect, style: u32, menu: i32) -> i32;
+}
+
+#[link(name = "gdi32")]
+extern "system" {
     fn CreateCompatibleDC(hdc: Hdc) -> Hdc;
     fn CreateDIBSection(hdc: Hdc, info: *const BitmapInfoHeader, usage: u32, bits: *mut *mut c_void, section: *mut c_void, offset: u32) -> Hbitmap;
     fn SelectObject(hdc: Hdc, obj: *mut c_void) -> *mut c_void;
@@ -72,11 +85,6 @@ extern "system" {
         strike: u32, charset: u32, out_prec: u32, clip_prec: u32, quality: u32, pitch: u32, face: *const u16) -> Hfont;
     fn SetTextColor(hdc: Hdc, color: u32) -> u32;
     fn SetBkMode(hdc: Hdc, mode: i32) -> i32;
-    fn DrawTextW(hdc: Hdc, text: *const u16, len: i32, rect: *mut Rect, format: u32) -> i32;
-    fn LoadCursorW(inst: Hinstance, name: *const u16) -> Hcursor;
-    fn SetProcessDPIAware() -> i32;
-    fn SetFocus(hwnd: Hwnd) -> Hwnd;
-    fn AdjustWindowRect(rect: *mut Rect, style: u32, menu: i32) -> i32;
 }
 
 const WS_OVERLAPPEDWINDOW: u32 = 0x00CF_0000;
