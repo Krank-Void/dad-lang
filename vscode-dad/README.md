@@ -16,7 +16,7 @@
 يدوياً من ملف VSIX:
 
 ```
-code --install-extension dad-language-0.8.3.vsix
+code --install-extension dad-language-0.8.4.vsix
 ```
 
 ## الاستخدام
