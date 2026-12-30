@@ -3,6 +3,13 @@ pub mod canvas;
 pub mod png;
 #[cfg(windows)]
 mod windows;
+#[cfg(target_os = "linux")]
+mod linux;
+
+#[cfg(windows)]
+use windows as backend;
+#[cfg(target_os = "linux")]
+use linux as backend;
 
 use crate::error::{DadError, DadResult};
 use crate::vm::Value;
@@ -248,11 +255,11 @@ fn event_to_value(event: Event) -> Value {
 }
 
 pub fn present(_args: Vec<Value>) -> DadResult<Value> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     {
-        return windows::present();
+        return backend::present();
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         with_state(|state| state.render(|canvas, item| {
             if let Item::Text { .. } = item {
@@ -264,20 +271,20 @@ pub fn present(_args: Vec<Value>) -> DadResult<Value> {
 }
 
 pub fn next_event(_args: Vec<Value>) -> DadResult<Value> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     {
-        return windows::next_event().map(event_to_value);
+        return backend::next_event().map(event_to_value);
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
-        Err(DadError::runtime("الواجهات متاحة على ويندوز حالياً"))
+        Err(DadError::runtime("الواجهات متاحة على ويندوز ولينكس حالياً"))
     }
 }
 
 pub fn close(_args: Vec<Value>) -> DadResult<Value> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     {
-        windows::close();
+        backend::close();
     }
     Ok(Value::Null)
 }
