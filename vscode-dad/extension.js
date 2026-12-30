@@ -2,8 +2,6 @@ const vscode = require('vscode');
 const path = require('path');
 const fs = require('fs');
 
-const TERMINAL_NAME = 'الضاد';
-
 function binaryPath(context) {
     const exe = process.platform === 'win32' ? 'dad.exe' : 'dad';
     return path.join(context.extensionPath, 'bin', `${process.platform}-${process.arch}`, exe);
@@ -11,19 +9,19 @@ function binaryPath(context) {
 
 function ensureBinary(context) {
     const bin = binaryPath(context);
-    if (fs.existsSync(bin)) {
-        if (process.platform !== 'win32') {
-            try { fs.chmodSync(bin, 0o755); } catch (e) { /* read-only install */ }
-        }
-        return bin;
+    if (!fs.existsSync(bin)) {
+        vscode.window.showErrorMessage(
+            `مترجم الضاد مش موجود لنظامك (${process.platform}-${process.arch}).`,
+            'افتح صفحة الإصدارات'
+        ).then((pick) => {
+            if (pick) vscode.env.openExternal(vscode.Uri.parse('https://github.com/Krank-Void/dad-lang/releases'));
+        });
+        return null;
     }
-    vscode.window.showErrorMessage(
-        `مترجم الضاد مش موجود لنظامك (${process.platform}-${process.arch}). حمّله من ريبو المشروع.`,
-        'افتح الريبو'
-    ).then((pick) => {
-        if (pick) vscode.env.openExternal(vscode.Uri.parse('https://github.com/Krank-Void/dad-lang/releases'));
-    });
-    return null;
+    if (process.platform !== 'win32') {
+        try { fs.chmodSync(bin, 0o755); } catch (e) { }
+    }
+    return bin;
 }
 
 function activeDadFile() {
@@ -39,38 +37,46 @@ function activeDadFile() {
     return editor;
 }
 
-function quote(p) {
-    return `"${p}"`;
+function outputPath(src) {
+    const ext = process.platform === 'win32' ? '.exe' : '';
+    return path.join(path.dirname(src), path.basename(src, path.extname(src)) + ext);
 }
 
-function terminal() {
-    const existing = vscode.window.terminals.find((t) => t.name === TERMINAL_NAME);
-    const term = existing || vscode.window.createTerminal(TERMINAL_NAME);
-    term.show(true);
-    return term;
+async function runTask(context, args, name) {
+    const bin = ensureBinary(context);
+    if (!bin) return;
+    const task = new vscode.Task(
+        { type: 'dad', name },
+        vscode.TaskScope.Workspace,
+        name,
+        'الضاد',
+        new vscode.ProcessExecution(bin, args),
+        []
+    );
+    task.presentationOptions = {
+        reveal: vscode.TaskRevealKind.Always,
+        panel: vscode.TaskPanelKind.Dedicated,
+        clear: true,
+        close: false,
+        focus: true,
+    };
+    await vscode.tasks.executeTask(task);
 }
 
 async function runFile(context) {
     const editor = activeDadFile();
     if (!editor) return;
     if (editor.document.isDirty) await editor.document.save();
-    const bin = ensureBinary(context);
-    if (!bin) return;
-    terminal().sendText(`${quote(bin)} ${quote(editor.document.uri.fsPath)}`);
+    const src = editor.document.uri.fsPath;
+    await runTask(context, [src], `شغّل ${path.basename(src)}`);
 }
 
 async function buildFile(context) {
     const editor = activeDadFile();
     if (!editor) return;
     if (editor.document.isDirty) await editor.document.save();
-    const bin = ensureBinary(context);
-    if (!bin) return;
     const src = editor.document.uri.fsPath;
-    const out = path.join(
-        path.dirname(src),
-        path.basename(src, path.extname(src)) + (process.platform === 'win32' ? '.exe' : '')
-    );
-    terminal().sendText(`${quote(bin)} build ${quote(src)} -o ${quote(out)}`);
+    await runTask(context, ['build', src, '-o', outputPath(src)], `صدّر ${path.basename(src)}`);
 }
 
 function activate(context) {
